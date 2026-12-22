@@ -1,146 +1,58 @@
-
-
 const pool = require("../db");
+const crud = require("../utils/crud");
+const { texto, numero, esId, esValor, fecha } = require("../utils/validaciones");
 
-// 1. LISTAR ALQUILERES
-const listarAlquileres = async (req, res) => {
-    try {
-        const [filas] = await pool.query("SELECT * FROM alquiler");
-        res.json(filas);
-    } catch (error) {
-        res.status(500).json({ error: "Error al listar alquileres" });
-    }
-};
+const preparar = async (d, idActual) => {
+    const estado = texto(d.estado, 100);
+    const fecha_inicio = fecha(d.fecha_inicio);
+    const fecha_fin = fecha(d.fecha_fin);
+    const total = numero(d.total);
+    const id_cliente = numero(d.id_cliente);
+    const id_vehiculo = numero(d.id_vehiculo);
+    const sinEmpleado = d.id_empleado === undefined || d.id_empleado === null || d.id_empleado === "";
+    const id_empleado = sinEmpleado ? null : numero(d.id_empleado);
 
-// 2. BUSCAR ALQUILER
-const obtenerAlquilerPorId = async (req, res) => {
-    try {
-        const { id } = req.params;
+    if (estado === undefined) return { error: "estado no es válido" };
+    if (!esId(id_cliente) || !esId(id_vehiculo)) return { error: "id_cliente e id_vehiculo son obligatorios" };
+    if (id_empleado !== null && !esId(id_empleado)) return { error: "id_empleado no es válido" };
+    if (!fecha_inicio || !fecha_fin) return { error: "Las fechas deben tener el formato AAAA-MM-DD HH:MM:SS" };
+    if (fecha_fin <= fecha_inicio) return { error: "fecha_fin debe ser posterior a fecha_inicio" };
+    if (!esValor(total, true)) return { error: "total debe ser un número mayor o igual a 0" };
 
-        const [filas] = await pool.query(
-            "SELECT * FROM alquiler WHERE id_alquiler = ?", [id]
+    const datos = {
+        estado: estado || "activo",
+        fecha_inicio,
+        fecha_fin,
+        total,
+        id_empleado,
+        id_cliente,
+        id_vehiculo
+    };
+
+    // Un vehículo no puede tener dos alquileres activos en el mismo horario
+    if (datos.estado === "activo") {
+        const [cruces] = await pool.query(
+            `SELECT 1 FROM alquiler
+             WHERE id_vehiculo = ? AND id_alquiler <> ? AND estado = 'activo'
+             AND fecha_inicio < ? AND fecha_fin > ?`,
+            [id_vehiculo, idActual, fecha_fin, fecha_inicio]
         );
-
-        if (filas.length === 0) {
-            return res.status(404).json({ error: "Alquiler no encontrado" });
-        }
-
-        res.json(filas[0]);
-    } catch (error) {
-        res.status(500).json({ error: "Error al buscar alquiler" });
+        if (cruces.length > 0) return { error: "El vehículo ya está alquilado en esas fechas" };
     }
+    return { datos };
 };
 
-// 3. CREAR ALQUILER
-const crearAlquiler = async (req, res) => {
-    try {
-        const {
-            estado,
-            fecha_inicio,
-            fecha_fin,
-            total,
-            id_empleado,
-            id_cliente,
-            id_vehiculo
-        } = req.body;
-
-        await pool.query(
-            `INSERT INTO alquiler
-            (estado, fecha_inicio, fecha_fin, total,
-            id_empleado, id_cliente, id_vehiculo)
-            VALUES (?, ?, ?, ?, ?, ?, ?)`,
-            [
-                estado || "activo",
-                fecha_inicio,
-                fecha_fin,
-                total,
-                id_empleado || null,
-                id_cliente,
-                id_vehiculo
-            ]
-        );
-
-        res.status(201).json({
-            mensaje: "Alquiler registrado correctamente"
-        });
-    } catch (error) {
-        console.error(error);
-        res.status(500).json({ error: "Error al registrar alquiler" });
-    }
-};
-
-// 4. ACTUALIZAR ALQUILER
-const actualizarAlquiler = async (req, res) => {
-    try {
-        const { id } = req.params;
-
-        const {
-            estado,
-            fecha_inicio,
-            fecha_fin,
-            total,
-            id_empleado,
-            id_cliente,
-            id_vehiculo
-        } = req.body;
-
-        const [resultado] = await pool.query(
-            `UPDATE alquiler SET
-            estado = ?,
-            fecha_inicio = ?,
-            fecha_fin = ?,
-            total = ?,
-            id_empleado = ?,
-            id_cliente = ?,
-            id_vehiculo = ?
-            WHERE id_alquiler = ?`,
-            [
-                estado,
-                fecha_inicio,
-                fecha_fin,
-                total,
-                id_empleado || null,
-                id_cliente,
-                id_vehiculo,
-                id
-            ]
-        );
-
-        if (resultado.affectedRows === 0) {
-            return res.status(404).json({ error: "Alquiler no encontrado" });
-        }
-
-        res.json({ mensaje: "Alquiler actualizado correctamente" });
-    } catch (error) {
-        res.status(500).json({ error: "Error al actualizar alquiler" });
-    }
-};
-
-// 5. ELIMINAR ALQUILER
-const eliminarAlquiler = async (req, res) => {
-    try {
-        const { id } = req.params;
-
-        const [resultado] = await pool.query(
-            "DELETE FROM alquiler WHERE id_alquiler = ?", [id]
-        );
-
-        if (resultado.affectedRows === 0) {
-            return res.status(404).json({ error: "Alquiler no encontrado" });
-        }
-
-        res.json({ mensaje: "Alquiler eliminado correctamente" });
-    } catch (error) {
-        res.status(500).json({
-            error: "No se puede eliminar el alquiler. Puede tener pagos asociados."
-        });
-    }
-};
+const c = crud({
+    tabla: "alquiler",
+    id: "id_alquiler",
+    nombre: "Alquiler",
+    preparar
+});
 
 module.exports = {
-    listarAlquileres,
-    obtenerAlquilerPorId,
-    crearAlquiler,
-    actualizarAlquiler,
-    eliminarAlquiler
+    listarAlquileres: c.listar,
+    obtenerAlquilerPorId: c.obtener,
+    crearAlquiler: c.crear,
+    actualizarAlquiler: c.actualizar,
+    eliminarAlquiler: c.eliminar
 };
